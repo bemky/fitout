@@ -1,0 +1,29 @@
+# Paths relative to HOME. Keep private additions in an untracked PROVISION_CONFIG file.
+MANAGED_PATHS=(
+  .zprofile
+  .zshrc
+  .tm_properties
+  .gitconfig
+  "Library/Application Support/TextMate/Bundles"
+)
+PRIVATE_PATHS=(
+  .ssh
+  .gitconfig.local
+  .config/git
+  .gnupg
+  .pgpass
+  Library/LaunchAgents
+)
+CODE_PATH=code
+POSTGRES_FORMULA=postgresql@18
+
+DOCK_APPS=(
+  "/Applications/Discord.app"
+  "/Applications/Firefox.app"
+  "/Applications/Spark Desktop.app"
+  "/Applications/TextMate.app"
+)
+
+# Names looked up by verify.sh. Set aliases to the Host entries you use in ~/.ssh/config.
+SSH_ALIASES=()
+REQUIRED_EXTENSIONS=(postgis)
