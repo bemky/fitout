@@ -19,6 +19,8 @@ snapshot="REPLACE-WITH-PRINTED-SNAPSHOT-PATH"
 
 Backups go to `$VAULT/snapshots`. Audits write `audit-before.txt` in `VAULT`, or `audit-after.txt` when given `--backup`. Use `--report` with a new filename to keep another copy. Use `--destination` or `BACKUP_DESTINATION` to override the backup directory.
 
+Backup and restore show the current step on an interactive terminal. Every two seconds, long steps show elapsed time. File scans also show entries and MiB read for that pass. Copy time alone does not indicate how much data has transferred. Redirecting stderr suppresses progress.
+
 The snapshot includes `~/code` with Git history, untracked files, and ignored files. Before erasing, resolve `HIGH` findings, review `REVIEW` findings, trial-restore important data, and check your independent Time Machine backup. [Apple Silicon macOS Recovery](https://support.apple.com/guide/mac-help/macos-recovery-a-mac-apple-silicon-mchl82829c17/mac)
 
 ## Set up the new Mac
