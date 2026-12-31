@@ -150,6 +150,12 @@ def is_cloud(path):
         beneath(path, folder.resolve()) for folder in (cloud, icloud) if folder.exists())
 
 
+def vault_path(vault, name):
+    if not vault.is_dir():
+        fail(f"VAULT directory is unavailable: {display(vault)}. Mount the drive or check your configuration.")
+    return vault / name
+
+
 def backup(args):
     if args.check:
         if args.dry_run or args.destination or args.include or args.public or args.postgres_dumps or args.dump_postgres:
@@ -158,6 +164,8 @@ def backup(args):
         return 0
     if not args.destination and os.environ.get("BACKUP_DESTINATION"):
         args.destination = Path(os.environ["BACKUP_DESTINATION"])
+    if not args.destination and args.vault:
+        args.destination = vault_path(args.vault, "snapshots")
     if not args.destination:
         fail("Specify --destination /Volumes/EncryptedDisk/Migration")
     if args.public and (args.include or args.postgres_dumps or args.dump_postgres):
@@ -363,6 +371,10 @@ def brew_inventory(args, report):
 
 
 def audit(args):
+    report_path = args.report
+    if report_path is None and args.vault:
+        report_name = "audit-after.txt" if args.backup else "audit-before.txt"
+        report_path = vault_path(args.vault, report_name)
     report = Report()
     report.add("INFO", f"Pre-wipe audit for {display(HOME)}")
     manifest = None
@@ -603,7 +615,7 @@ def audit(args):
             elif "no crontab" not in result.stderr.lower():
                 report.add("REVIEW", "User crontab could not be read.")
     report.add("REVIEW", "Review login items, Keychain trust, app licensing, iCloud downloads, work enrollment, and independent Time Machine coverage.")
-    report.emit(args.report)
+    report.emit(report_path)
     return 2 if report.level == 2 else 0
 
 
@@ -908,10 +920,11 @@ def parser():
     cli.add_argument("--ssh-alias", action="append", default=[])
     cli.add_argument("--extension", action="append", default=[], dest="extensions")
     cli.add_argument("--brew")
+    cli.add_argument("--vault", type=Path)
     stages = cli.add_subparsers(required=True)
     stage = stages.add_parser("backup")
     stage.set_defaults(action=backup)
-    stage.add_argument("--destination", type=Path)
+    stage.add_argument("--destination", type=Path, help="override BACKUP_DESTINATION or VAULT/snapshots")
     stage.add_argument("--verify", dest="check", type=Path)
     stage.add_argument("--dry-run", action="store_true")
     stage.add_argument("--include", action="append", default=[], metavar="HOME_RELATIVE_PATH")
@@ -924,7 +937,7 @@ def parser():
         stage.set_defaults(action=action, public=None, include=[])
         stage.add_argument("--backup", type=Path)
         if name == "audit":
-            stage.add_argument("--report", type=Path)
+            stage.add_argument("--report", type=Path, help="override VAULT/audit-before.txt or VAULT/audit-after.txt")
         if name == "dotfiles":
             stage.add_argument("--path", action="append", metavar="HOME_RELATIVE_PATH")
         if name in {"dotfiles", "repositories"}:

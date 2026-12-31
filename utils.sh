@@ -32,6 +32,7 @@ migration() {
   local -a options
   local item
   options=(--root "$ROOT" --code "$CODE_PATH" --postgres-formula "$POSTGRES_FORMULA")
+  if [[ -n ${VAULT:-} ]]; then options+=(--vault "$VAULT"); fi
   for item in "${MANAGED_PATHS[@]}"; do options+=("--managed=$item"); done
   for item in "${PRIVATE_PATHS[@]}"; do options+=("--private=$item"); done
   for item in "${SSH_ALIASES[@]}"; do options+=("--ssh-alias=$item"); done
