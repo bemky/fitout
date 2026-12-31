@@ -222,6 +222,10 @@ def backup(args):
     if is_cloud(dest) and args.public is None:
         fail("Use an encrypted local/external volume for private backups, or --public PATH for reviewed files")
     roots = source_roots(args)
+    requested = [relative(path) for path in (args.public if args.public is not None else args.include)]
+    for path in requested:
+        if not exists(HOME / path):
+            fail(f"Requested backup path is missing: {display(HOME / path)}")
     if args.public is not None:
         private = list(map(relative, [args.code, *args.private]))
         for path in roots:
@@ -303,6 +307,9 @@ def backup(args):
             failures.append("Code directory disappeared during backup")
     if not failures:
         manifest["payload"] = tree(payload, "Building manifest for")
+        for path in requested:
+            if (Path("home") / path).as_posix() not in manifest["payload"]:
+                failures.append(f"Requested path was not copied: {display(HOME / path)}")
         if not manifest["payload"].keys() - {"."}:
             failures.append("No source files were copied")
     with progress("Writing snapshot manifest"):
@@ -327,14 +334,21 @@ class Report:
         self.lines.append(f"[{severity}] {message}")
         self.level = max(self.level, {"INFO": 0, "REVIEW": 1, "HIGH": 2}[severity])
 
-    def emit(self, path):
+    def emit(self, path, *, unique=False):
         body = "\n".join(self.lines) + "\n"
-        if path:
+        if unique:
+            with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=path.parent, prefix=f"{path.stem}-",
+                    suffix=path.suffix, delete=False) as stream:
+                stream.write(body)
+                path = Path(stream.name)
+        elif path:
             with path.open("x", encoding="utf-8") as stream:
                 stream.write(body)
-            print(f"Report written to {display(path)}")
         else:
             print(body, end="")
+            return
+        print(f"Report written to {display(path)}")
 
 
 def brew_command(args, *options):
@@ -421,8 +435,9 @@ def brew_inventory(args, report):
 def audit(args):
     report_path = args.report
     if report_path is None and args.vault:
-        report_name = "audit-after.txt" if args.backup else "audit-before.txt"
-        report_path = vault_path(args.vault, report_name)
+        phase = "after" if args.backup else "before"
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        report_path = vault_path(args.vault, f"audit-{phase}-{stamp}.txt")
     report = Report()
     report.add("INFO", f"Pre-wipe audit for {display(HOME)}")
     manifest = None
@@ -663,7 +678,7 @@ def audit(args):
             elif "no crontab" not in result.stderr.lower():
                 report.add("REVIEW", "User crontab could not be read.")
     report.add("REVIEW", "Review login items, Keychain trust, app licensing, iCloud downloads, work enrollment, and independent Time Machine coverage.")
-    report.emit(report_path)
+    report.emit(report_path, unique=args.report is None and report_path is not None)
     return 2 if report.level == 2 else 0
 
 
@@ -737,7 +752,12 @@ def dotfiles(args):
         rel = relative(path)
         source = config_source(args, rel)
         if source is None:
-            print(f"MANUAL No reviewed source or backup entry for {display(path)}")
+            message = f"No reviewed source or backup entry for {display(path)}"
+            if args.path:
+                print(f"ERROR {message}", file=sys.stderr)
+                ok = False
+            else:
+                print(f"MANUAL {message}")
             continue
         try:
             ok = restore_item(source, target_path(rel), args.dry_run) and ok
@@ -850,15 +870,16 @@ def verify(args):
             check(exists(target) and tree(target) == tree(source), f"Managed configuration {display(rel)}")
 
     use_postgres_tools(args)
-    prefixes = []
     ruby_bin = brew_command(args, "--prefix", "ruby")
     if ruby_bin:
-        prefixes.append(str(Path(ruby_bin.strip()) / "bin"))
-    env_path = READ_ENV.get("PATH", "")
-    READ_ENV["PATH"] = os.pathsep.join([env_path, *prefixes])
-    for command in (("ruby", "--version"), ("bundle", "--version"), ("node", "--version"),
-                    ("python3", "--version"), ("vips", "--version")):
-        check(bool(run(*command)), f"Runtime or tool {command[0]}")
+        ruby_path = str(Path(ruby_bin.strip()) / "bin")
+        READ_ENV["PATH"] = os.pathsep.join([ruby_path, READ_ENV.get("PATH", "")])
+    for name in ("ruby", "bundle", "node", "python3", "vips"):
+        tool_path = shutil.which(name, path=READ_ENV.get("PATH"))
+        label = f"Runtime or tool {name}"
+        if tool_path:
+            label += f" at {display(tool_path)}"
+        check(tool_path is not None and bool(run(tool_path, "--version")), label)
     server = postgres("SHOW server_version")
     check(bool(server), "PostgreSQL accepts queries at the configured local endpoint")
     major = re.fullmatch(r"postgresql@(\d+)", args.postgres_formula)
@@ -986,7 +1007,7 @@ def parser():
         stage.set_defaults(action=action, public=None, include=[])
         stage.add_argument("--backup", type=Path)
         if name == "audit":
-            stage.add_argument("--report", type=Path, help="override VAULT/audit-before.txt or VAULT/audit-after.txt")
+            stage.add_argument("--report", type=Path, help="override the unique audit report path in VAULT")
         if name == "dotfiles":
             stage.add_argument("--path", action="append", metavar="HOME_RELATIVE_PATH")
         if name in {"dotfiles", "repositories"}:
