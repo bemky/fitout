@@ -9,7 +9,9 @@ Pause apps and jobs that write to your projects, and download any iCloud files y
 ```sh
 ./audit.sh
 ./backup.sh --dry-run
-./backup.sh --include "Documents/Local Exports"
+# Add --include "Documents/Local Exports" if you have that folder.
+# Add --dump-postgres if migrating a local cluster. See the PostgreSQL setup below.
+./backup.sh
 
 # Use the exact snapshot path printed by backup.sh.
 snapshot="REPLACE-WITH-PRINTED-SNAPSHOT-PATH"
@@ -17,7 +19,7 @@ snapshot="REPLACE-WITH-PRINTED-SNAPSHOT-PATH"
 ./audit.sh --backup "$snapshot"
 ```
 
-Backups go to `$VAULT/snapshots`. Audits write `audit-before.txt` in `VAULT`, or `audit-after.txt` when given `--backup`. Use `--report` with a new filename to keep another copy. Use `--destination` or `BACKUP_DESTINATION` to override the backup directory.
+Backups go to `$VAULT/snapshots`. Each audit writes a unique `audit-before-*.txt` report in `VAULT`, or `audit-after-*.txt` when given `--backup`. Use `--report` to choose a new report path and `--destination` or `BACKUP_DESTINATION` to override the backup directory. Each path supplied with `--include` must exist.
 
 The snapshot includes `~/code` with Git history, untracked files, and ignored files. Before erasing, resolve `HIGH` findings, review `REVIEW` findings, trial-restore important data, and check your independent Time Machine backup. [Apple Silicon macOS Recovery](https://support.apple.com/guide/mac-help/macos-recovery-a-mac-apple-silicon-mchl82829c17/mac)
 
@@ -48,7 +50,8 @@ Reconnect the encrypted drive and set `snapshot` to the verified backup path.
 ```sh
 ./install.sh dotfiles --backup "$snapshot" --dry-run
 ./install.sh dotfiles --backup "$snapshot"
-./install.sh dotfiles --backup "$snapshot" --path .ssh --path .gitconfig.local
+# Request only paths present in your snapshot or in dotfiles/.
+./install.sh dotfiles --backup "$snapshot" --path .ssh
 ./install.sh repositories --backup "$snapshot"
 ./install.sh development
 ```
@@ -57,14 +60,15 @@ Restore reports conflicts and preserves existing files. Review external symlinks
 
 ### PostgreSQL and PostGIS
 
-Use the source PostgreSQL major's client tools and a local role that can dump the whole cluster. Pause application writes during the dump. The snapshot stores databases and roles in `payload/postgres/cluster.sql`.
+Before running the backup on the old Mac, select the source PostgreSQL major's client tools and a local role that can dump the whole cluster. Pause application writes during the dump.
 
 ```sh
 # Example source cluster. Adjust the binary path, port, and role.
 export MIGRATION_PGBIN="/opt/homebrew/opt/postgresql@17/bin"
 export MIGRATION_PGHOST=/tmp MIGRATION_PGPORT=5432 PGUSER="$USER"
-./backup.sh --dump-postgres
 ```
+
+Add `--dump-postgres` to the backup command above to include databases and roles in `payload/postgres/cluster.sql`. Use the snapshot path printed by that run for `backup.sh --verify`, the final audit, and the restore.
 
 Fitout defaults to PostgreSQL 18. Trial-restore into an empty cluster with a distinct bootstrap superuser and compatible extensions, including PostGIS. Match the source major where possible. [PostgreSQL restore documentation](https://www.postgresql.org/docs/current/backup-dump.html)
 
