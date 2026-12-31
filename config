@@ -17,6 +17,9 @@ PRIVATE_PATHS=(
 CODE_PATH=code
 POSTGRES_FORMULA=postgresql@18
 
+# Mount path for the encrypted drive that holds snapshots and audit reports.
+VAULT="/Volumes/Encrypted Migration"
+
 DOCK_APPS=(
   "/Applications/Discord.app"
   "/Applications/Firefox.app"
