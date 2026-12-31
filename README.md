@@ -4,19 +4,20 @@ Provision a Mac with Homebrew and restore your dotfiles, projects, and local dat
 
 ## Back up the old Mac
 
-Pause apps and jobs that write to your projects, and download any iCloud files you need. Use an encrypted drive for snapshots and audit reports.
+Pause apps and jobs that write to your projects, and download any iCloud files you need. Mount the encrypted drive at the `VAULT` path in `config`. Set `VAULT` in your private `PROVISION_CONFIG` if the drive mounts elsewhere.
 
 ```sh
-vault="/Volumes/Encrypted Migration"
-./audit.sh --report "$vault/audit-before.txt"
-./backup.sh --destination "$vault/snapshots" --dry-run
-./backup.sh --destination "$vault/snapshots" --include "Documents/Local Exports"
+./audit.sh
+./backup.sh --dry-run
+./backup.sh --include "Documents/Local Exports"
 
 # Use the exact snapshot path printed by backup.sh.
-snapshot="$vault/snapshots/REPLACE-WITH-PRINTED-FOLDER"
+snapshot="REPLACE-WITH-PRINTED-SNAPSHOT-PATH"
 ./backup.sh --verify "$snapshot"
-./audit.sh --backup "$snapshot" --report "$vault/audit-after.txt"
+./audit.sh --backup "$snapshot"
 ```
+
+Backups go to `$VAULT/snapshots`. Audits write `audit-before.txt` in `VAULT`, or `audit-after.txt` when given `--backup`. Use `--report` with a new filename to keep another copy. Use `--destination` or `BACKUP_DESTINATION` to override the backup directory.
 
 The snapshot includes `~/code` with Git history, untracked files, and ignored files. Before erasing, resolve `HIGH` findings, review `REVIEW` findings, trial-restore important data, and check your independent Time Machine backup. [Apple Silicon macOS Recovery](https://support.apple.com/guide/mac-help/macos-recovery-a-mac-apple-silicon-mchl82829c17/mac)
 
@@ -60,7 +61,7 @@ Use the source PostgreSQL major's client tools and a local role that can dump th
 # Example source cluster. Adjust the binary path, port, and role.
 export MIGRATION_PGBIN="/opt/homebrew/opt/postgresql@17/bin"
 export MIGRATION_PGHOST=/tmp MIGRATION_PGPORT=5432 PGUSER="$USER"
-./backup.sh --destination "$vault/snapshots" --dump-postgres
+./backup.sh --dump-postgres
 ```
 
 Fitout defaults to PostgreSQL 18. Trial-restore into an empty cluster with a distinct bootstrap superuser and compatible extensions, including PostGIS. Match the source major where possible. [PostgreSQL restore documentation](https://www.postgresql.org/docs/current/backup-dump.html)
