@@ -14,6 +14,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,7 +46,35 @@ def beneath(path, parent):
     return path == parent or parent in path.parents
 
 
-def digest(path):
+@contextmanager
+def progress(label, details=None):
+    """Keep long operations visible without writing progress into redirected logs."""
+    if not sys.stderr.isatty():
+        yield
+        return
+
+    started = time.monotonic()
+    stopped = threading.Event()
+
+    def report():
+        while not stopped.wait(2):
+            elapsed = int(time.monotonic() - started)
+            suffix = f" · {details()}" if details else ""
+            print(f"\r  {elapsed}s elapsed{suffix}", end="", file=sys.stderr, flush=True)
+
+    print(label, file=sys.stderr, flush=True)
+    reporter = threading.Thread(target=report, daemon=True)
+    reporter.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        reporter.join()
+        if time.monotonic() - started >= 2:
+            print(file=sys.stderr)
+
+
+def digest(path, on_block=None):
     checksum = hashlib.sha256()
     size = 0
     # Open the actual regular file. A link substituted since lstat is an error.
@@ -53,12 +84,23 @@ def digest(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             size += len(block)
             checksum.update(block)
+            if on_block:
+                on_block(len(block))
     return size, checksum.hexdigest()
 
 
-def tree(root):
+def tree(root, phase="Scanning"):
     """Build a content manifest without descending into symbolic links."""
     entries = {}
+
+    bytes_read = 0
+
+    def count_bytes(size):
+        nonlocal bytes_read
+        bytes_read += size
+
+    def details():
+        return f"{len(entries):,} entries · {bytes_read / (1024 * 1024):,.1f} MiB read"
 
     def visit(path, name):
         info = path.lstat()
@@ -74,21 +116,24 @@ def tree(root):
                 child_name = f"{name}/{child.name}" if name != "." else child.name
                 visit(child, child_name)
         elif stat.S_ISREG(info.st_mode):
-            size, checksum = digest(path)
+            size, checksum = digest(path, count_bytes)
             entries[name] = ["file", size, checksum, stat.S_IMODE(info.st_mode)]
         else:
             fail(f"Close the owning process or move the special file out of scope: {display(path)}")
 
-    visit(root, ".")
+    with progress(f"{phase} {display(root)}", details):
+        visit(root, ".")
     return entries
 
 
 def copy_verified(source, target, expected=None):
     if expected is None:
         expected = tree(source)
-    result = subprocess.run(["ditto", "--rsrc", "--extattr", "--acl", str(source), str(target)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if result.returncode or tree(target) != expected or tree(source) != expected:
+    with progress(f"Copying {display(source)} (entries: {len(expected):,})"):
+        result = subprocess.run(["ditto", "--rsrc", "--extattr", "--acl", str(source), str(target)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if (result.returncode or tree(target, "Checking copy") != expected or
+            tree(source, "Rechecking source") != expected):
         fail(f"Copy failed or the source changed during copying: {display(source)}")
     return expected
 
@@ -123,7 +168,7 @@ def verify_snapshot(path):
     manifest = read_json(path / "manifest.json")
     if manifest["format"] != FORMAT or manifest["failures"]:
         fail("Backup is incomplete or uses an unsupported manifest format")
-    if tree(path / "payload") != manifest["payload"]:
+    if tree(path / "payload", "Verifying snapshot") != manifest["payload"]:
         fail("Backup payload differs from the recorded manifest")
     if "repositories_sha256" in manifest:
         inventory = path / "repositories.json"
@@ -241,7 +286,8 @@ def backup(args):
             failures.append(f"{display(source)}: {error}")
     if args.dump_postgres:
         try:
-            dump_postgres(args, payload / "postgres")
+            with progress("Dumping PostgreSQL cluster"):
+                dump_postgres(args, payload / "postgres")
         except (OSError, ValueError) as error:
             failures.append(str(error))
     manifest = dict(format=FORMAT, created=stamp, missing=missing, failures=failures,
@@ -250,7 +296,8 @@ def backup(args):
     if args.public is None:
         code_copy = payload / "home" / args.code
         # Inventory the source since copied worktrees can still point back to their original Git paths.
-        repos = repositories(HOME / args.code, failures.append)
+        with progress("Inventorying Git repositories"):
+            repos = repositories(HOME / args.code, failures.append)
         for repo in repos:
             if repo["dependencies"] or repo["errors"]:
                 print(f"REVIEW Git inventory or external storage for {display(repo['path'])}")
@@ -259,13 +306,14 @@ def backup(args):
         if code_copy.is_dir() and not (HOME / args.code).exists():
             failures.append("Code directory disappeared during backup")
     if not failures:
-        manifest["payload"] = tree(payload)
+        manifest["payload"] = tree(payload, "Building manifest for")
         for path in requested:
             if (Path("home") / path).as_posix() not in manifest["payload"]:
                 failures.append(f"Requested path was not copied: {display(HOME / path)}")
         if not manifest["payload"].keys() - {"."}:
             failures.append("No source files were copied")
-    write_json(partial / "manifest.json", manifest)
+    with progress("Writing snapshot manifest"):
+        write_json(partial / "manifest.json", manifest)
     if failures:
         for error in failures:
             print(f"ERROR {error}", file=sys.stderr)
@@ -660,7 +708,7 @@ def restore_item(source, target, dry_run):
         fail(f"Review the top-level source symlink before restoring {display(source)}")
     expected = tree(source)
     if exists(target):
-        actual = tree(target)
+        actual = tree(target, "Checking existing destination")
         if expected == actual:
             print(f"Already matches {display(target)}")
             return True
@@ -747,10 +795,11 @@ def clone_repository(repo, target, dry_run):
     with tempfile.TemporaryDirectory(prefix=".provision-", dir=target.parent) as directory:
         clone = Path(directory) / "clone"
         # Scope transport protocols and publish only when the remote still has the expected tip.
-        result = subprocess.run(["git", "-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always",
-                                 "-c", "protocol.https.allow=always", "clone", "--branch", repo["branch"],
-                                 "--", url, str(clone)], env=READ_ENV, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, check=False)
+        with progress(f"Cloning into {display(target)}"):
+            result = subprocess.run(["git", "-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always",
+                                     "-c", "protocol.https.allow=always", "clone", "--branch", repo["branch"],
+                                     "--", url, str(clone)], env=READ_ENV, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, check=False)
         if result.returncode or not clone_matches(repo, clone):
             print(f"ERROR Could not clone the recorded branch and tip for {display(target)}. Use its full backup.")
             return False
