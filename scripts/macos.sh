@@ -1,8 +1,14 @@
 if (( DRY_RUN )); then
   log "Would apply Finder, mouse, trackpad, keyboard, Terminal, and screenshot defaults."
+  if [[ -n "$SCREENSHOT_DIR" ]]; then
+    log "Would save screenshots to $SCREENSHOT_DIR"
+  fi
   exit 0
 fi
 apply() { "$@" || fail "Could not apply: $*"; }
+if [[ -n "$SCREENSHOT_DIR" ]]; then
+  apply mkdir -p "$SCREENSHOT_DIR"
+fi
 apply defaults write -g com.apple.mouse.scaling -float 2.5
 apply defaults write -g com.apple.trackpad.scaling -float 2
 apply defaults write com.apple.driver.AppleBluetoothMultitouch.mouse MouseButtonMode -string TwoButton
@@ -24,7 +30,10 @@ apply defaults write -g KeyRepeat -int 0
 apply defaults write -g ApplePressAndHoldEnabled -bool false
 apply defaults write com.apple.screencapture disable-shadow -bool true
 apply defaults write com.apple.screencapture show-thumbnail -bool false
+if [[ -n "$SCREENSHOT_DIR" ]]; then
+  apply defaults write com.apple.screencapture location -string "$SCREENSHOT_DIR"
+fi
 apply defaults write com.apple.Terminal StringEncodings -array 4
 apply defaults write com.apple.Terminal "Default Window Settings" -string Pro
 apply defaults write com.apple.Terminal "Startup Window Settings" -string Pro
-log "Sign out and back in if Finder, Terminal, or input settings need to reload."
+log "Sign out and back in if Finder, Terminal, input, or screenshot settings need to reload."

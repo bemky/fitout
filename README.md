@@ -39,6 +39,8 @@ cd "$HOME/fitout"
 
 Sign in to the Mac App Store before installing App Store apps. Run `./install.sh --help` for all stages and options.
 
+To choose where macOS saves screenshots, run `./install.sh macos --screenshot-dir "$HOME/Pictures/Screenshots"`. The stage creates the directory if needed. Add `--dry-run` to preview the path.
+
 ## Restore files
 
 Reconnect the encrypted drive and set `snapshot` to the verified backup path.

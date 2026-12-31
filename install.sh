@@ -14,6 +14,7 @@ Every stage accepts --dry-run. Dotfiles and repositories accept --backup SNAPSHO
 Dotfiles accepts repeated --path HOME_RELATIVE_PATH. Repositories accepts --clone-clean.
 --start-services applies to development or a full run.
 For the dock stage or a full run, --replace-dock-apps replaces the current pinned apps.
+For the macos stage or a full run, --screenshot-dir ABSOLUTE_PATH sets the screenshot location.
 EOF
 }
 
@@ -25,6 +26,7 @@ REPLACE_DOCK=0
 BACKUP=
 CLONE_CLEAN=0
 RESTORE_PATHS=()
+SCREENSHOT_DIR=
 while (( $# )); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -32,6 +34,10 @@ while (( $# )); do
     --start-services) START_SERVICES=1 ;;
     --replace-dock-apps) REPLACE_DOCK=1 ;;
     --clone-clean) CLONE_CLEAN=1 ;;
+    --screenshot-dir)
+      [[ "${2:-}" == /* ]] || fail "--screenshot-dir requires an absolute path"
+      SCREENSHOT_DIR=$2
+      shift ;;
     --backup|--path)
       (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || fail "$1 requires an argument"
       if [[ "$1" == --backup ]]; then BACKUP=$2; else RESTORE_PATHS+=("$2"); fi
@@ -50,6 +56,7 @@ if [[ -n "$selected" ]]; then
     fail "--backup applies to dotfiles or repositories"
   (( ! START_SERVICES )) || [[ "$selected" == development ]] || fail "--start-services applies to development"
   (( ! REPLACE_DOCK )) || [[ "$selected" == dock ]] || fail "--replace-dock-apps applies to dock"
+  [[ -z "$SCREENSHOT_DIR" || "$selected" == macos ]] || fail "--screenshot-dir applies to macos"
 fi
 (( ! CLONE_CLEAN )) || [[ "$selected" == repositories ]] || fail "--clone-clean requires the repositories stage"
 (( ! CLONE_CLEAN )) || [[ -n "$BACKUP" ]] || fail "--clone-clean requires --backup"
